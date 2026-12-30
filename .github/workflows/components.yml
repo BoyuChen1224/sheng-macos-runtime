@@ -1,0 +1,84 @@
+name: Build sheng macOS components
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+concurrency:
+  group: sheng-components
+  cancel-in-progress: false
+
+jobs:
+  components:
+    if: github.event.repository.private == false && github.ref == 'refs/heads/main'
+    runs-on: macos-26
+    timeout-minutes: 30
+    env:
+      UNIXNU_PAGE_SIZE: '16384'
+      PYTHONDONTWRITEBYTECODE: '1'
+      GIT_TERMINAL_PROMPT: '0'
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6
+        with:
+          python-version: '3.12'
+      - name: Select Xcode as in the upstream package job
+        shell: bash
+        run: |
+          set -euo pipefail
+          xcode="/Applications/Xcode_26.6.app"
+          if [[ ! -d "$xcode" ]]; then
+            xcode=$(find /Applications -maxdepth 1 -name 'Xcode_26.*.app' | sort -V | tail -1)
+          fi
+          if [[ -z "$xcode" ]]; then xcode="/Applications/Xcode.app"; fi
+          export DEVELOPER_DIR="$xcode/Contents/Developer"
+          test -d "$DEVELOPER_DIR"
+          echo "DEVELOPER_DIR=$DEVELOPER_DIR" >> "$GITHUB_ENV"
+          xcodebuild -version
+          xcrun --sdk macosx --show-sdk-version
+          git --version
+          command -v hdiutil
+          command -v codesign
+      - name: Build public components and check signatures
+        id: native
+        run: python3 build.py
+      - name: Publish verified component archives and reports
+        if: "!cancelled() && (success() || failure()) && hashFiles('dist/report.json') != ''"
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: sheng-macos-components-${{ github.run_id }}-${{ github.run_attempt }}
+          path: |
+            dist/*.tar.gz
+            dist/report.json
+            dist/SHA256SUMS
+          retention-days: 1
+          if-no-files-found: error
+          compression-level: 0
+
+  metal-host:
+    if: github.event.repository.private == false && github.ref == 'refs/heads/main'
+    runs-on: macos-26
+    timeout-minutes: 25
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          repository: UniXNU/NativeMetal
+          ref: 2ff51c48d99817a3ae586108388e8a3af4cd219b
+          persist-credentials: false
+      - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6
+        with:
+          python-version: '3.12'
+      - name: Run upstream Objective-C++ host tests with mock transport
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = 2ff51c48d99817a3ae586108388e8a3af4cd219b
+          rustup toolchain install stable --profile minimal --component rust-src
+          export RUSTUP_TOOLCHAIN=stable
+          rustc --version
+          rustup component list --installed
+          python3 tools/run_objc_tests.py 2>&1 | tee "$RUNNER_TEMP/metal-host.log"
+          if grep -q '^SKIP:' "$RUNNER_TEMP/metal-host.log"; then exit 1; fi
