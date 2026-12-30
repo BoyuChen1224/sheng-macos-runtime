@@ -1,0 +1,53 @@
+name: NativeMetal upstream reference checks
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  upstream:
+    if: github.event.repository.private == false && github.ref == 'refs/heads/main'
+    runs-on: macos-26
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          repository: UniXNU/NativeMetal
+          ref: 2ff51c48d99817a3ae586108388e8a3af4cd219b
+          persist-credentials: false
+      - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6
+        with:
+          python-version: '3.12'
+      - name: Verify pristine sources and toolchain
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = 2ff51c48d99817a3ae586108388e8a3af4cd219b
+          git diff --exit-code HEAD
+          rustup toolchain install stable --profile minimal --component rust-src
+          echo 'RUSTUP_TOOLCHAIN=stable' >> "$GITHUB_ENV"
+          echo "CARGO_TARGET_DIR=$RUNNER_TEMP/reference-cargo" >> "$GITHUB_ENV"
+          xcodebuild -version
+          xcrun --sdk macosx --show-sdk-version
+          rustc +stable --version
+      - name: Isolated upstream IOSurface regression
+        env:
+          NMV2_OBJC_TEST_FILTER: test_iosurface_active_ro_then_rw_shadow_fallback
+          NATIVE_METAL_LOG_DPU_IOS: '1'
+        run: |
+          set -euo pipefail
+          git diff --exit-code HEAD
+          python3 tools/run_objc_tests.py 2>&1 | tee "$RUNNER_TEMP/iosurface.log"
+          grep -F 'PASS: IOSurface active RO' "$RUNNER_TEMP/iosurface.log"
+      - name: Isolated upstream BC7 regression
+        if: "!cancelled()"
+        env:
+          NMV2_OBJC_TEST_FILTER: test_bc1_to_bc7_textures_uploads_and_blits
+        run: |
+          set -euo pipefail
+          git diff --exit-code HEAD
+          python3 tools/run_objc_tests.py 2>&1 | tee "$RUNNER_TEMP/bc7.log"
+          grep -F 'PASS: BC1-BC7 textures' "$RUNNER_TEMP/bc7.log"
+      - name: Verify tracked upstream files were preserved
+        if: "!cancelled()"
+        run: git diff --exit-code HEAD
