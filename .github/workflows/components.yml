@@ -66,19 +66,40 @@ jobs:
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
+          persist-credentials: false
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
           repository: UniXNU/NativeMetal
           ref: 2ff51c48d99817a3ae586108388e8a3af4cd219b
+          path: trial
           persist-credentials: false
       - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6
         with:
           python-version: '3.12'
-      - name: Run upstream Objective-C++ host tests with mock transport
+      - name: Prepare disposable host-mock checkout at the release pin
+        working-directory: trial
         run: |
           set -euo pipefail
           test "$(git rev-parse HEAD)" = 2ff51c48d99817a3ae586108388e8a3af4cd219b
           rustup toolchain install stable --profile minimal --component rust-src
-          export RUSTUP_TOOLCHAIN=stable
+          echo 'RUSTUP_TOOLCHAIN=stable' >> "$GITHUB_ENV"
+          echo "CARGO_TARGET_DIR=$RUNNER_TEMP/host-only-cargo" >> "$GITHUB_ENV"
+          python3 ../host-check/stage.py trial
+          git diff --exit-code -- objc tools schema cpp
+      - name: Run upstream Objective-C++ tests with simulated linear copies
+        working-directory: trial
+        run: |
+          set -euo pipefail
           rustc --version
-          rustup component list --installed
           python3 tools/run_objc_tests.py 2>&1 | tee "$RUNNER_TEMP/metal-host.log"
+          grep -F 'PASS: BC1-BC7 textures' "$RUNNER_TEMP/metal-host.log"
           if grep -q '^SKIP:' "$RUNNER_TEMP/metal-host.log"; then exit 1; fi
+      - name: Run FFI regression suite including offset and padding checks
+        if: "!cancelled()"
+        working-directory: trial
+        run: |
+          set -euo pipefail
+          git diff --exit-code -- objc tools schema cpp
+          cargo test --locked -p native-metal-v2-ffi --features host-mock --lib -- --test-threads=1 --nocapture 2>&1 | tee "$RUNNER_TEMP/metal-rust.log"
+          grep -F 'test result: ok.' "$RUNNER_TEMP/metal-rust.log"
+          grep -F 'blit_check::offset_one_full_bc7' "$RUNNER_TEMP/metal-rust.log"

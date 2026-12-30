@@ -4,7 +4,7 @@ This manual GitHub Actions workflow uses the standard public macOS 26 runner. It
 
 The components job builds the audio HAL, power bridge, Bluetooth tools, sensor service and Wi-Fi client using pinned public repositories. It verifies the CPU subtype and ad hoc signature of each output with Apple tools. The component archives and their checksum report are retained for one day. The sensor service follows the upstream arm64 profile. The other targets use arm64e.
 
-The separate Metal job runs [NativeMetal's macOS host tests](https://github.com/UniXNU/NativeMetal/blob/2ff51c48d99817a3ae586108388e8a3af4cd219b/.github/workflows/pr-checks.yml) with a mock transport. It produces no GPU driver.
+The separate Metal job runs [NativeMetal's macOS host tests](https://github.com/UniXNU/NativeMetal/blob/2ff51c48d99817a3ae586108388e8a3af4cd219b/.github/workflows/pr-checks.yml) with a mock transport. Only a disposable host checkout gets the linear-copy model in `host-check/`. The original Objective-C++ code, test assertions and launcher stay unchanged. The mock replays owned, mapped, linear copies only after successful submission. The host tests do not execute GPU instructions or produce a driver. They do not qualify device rendering.
 
 This workflow does not install services, deploy to devices, repackage Apple binaries or publish firmware. The archives are intermediate build results. They are not boot images. An ad hoc signature does not establish Apple approval or device compatibility.
 
